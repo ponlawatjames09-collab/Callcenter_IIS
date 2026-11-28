@@ -243,7 +243,20 @@
   </div>
 
   <script>
-    const GAS_WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbxsUAaSO-aeaLWJRYLCUVziQuuhVZCi95l-EJUUulbNoxE5kq8f2Q6EgK1vDePYfKe-pQ/exec';
+    const TARGET_SHEET_CONFIG = {
+      spreadsheetId: '19c9vJhO4qMdCP1O7rwWP_aUZyTqQrTwnzWWxtH7zDdE',
+      spreadsheetName: 'All QR Code Service',
+      sheetName: 'CM Record Warranty'
+    };
+
+    const urlParams = new URLSearchParams(window.location.search);
+    ['hospital', 'equipment', 'serialNumber'].forEach((key) => {
+      const val = urlParams.get(key);
+      if (val) {
+        const el = document.getElementById(key);
+        if (el) el.value = val;
+      }
+    });
 
     document.getElementById('reportDate').valueAsDate = new Date();
 
@@ -254,7 +267,7 @@
           const base64Data = reader.result.split(',')[1];
           resolve({
             name: file.name,
-            type: file.type,
+            type: file.type || 'image/jpeg',
             data: base64Data
           });
         };
@@ -289,19 +302,30 @@
           problem: document.getElementById('problem').value.trim(),
           reportDate: document.getElementById('reportDate').value,
           engineer: document.getElementById('engineer').value.trim(),
-          ibdate: "",
-          expirydate: "",
+          ibdate: urlParams.get('ibdate') || '',
+          expirydate: urlParams.get('expirydate') || '',
+          spreadsheetId: TARGET_SHEET_CONFIG.spreadsheetId,
+          spreadsheetName: TARGET_SHEET_CONFIG.spreadsheetName,
+          sheetName: TARGET_SHEET_CONFIG.sheetName,
+          targetSheet: TARGET_SHEET_CONFIG.sheetName,
           imageFile: imageFileObj
         };
 
-        const response = await fetch(GAS_WEB_APP_URL, {
+        const response = await fetch('/api/submit', {
           method: 'POST',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload)
         });
 
-        const result = await response.json();
-        if (result.status === 'success') {
+        const rawText = await response.text();
+        let result;
+        try {
+          result = JSON.parse(rawText);
+        } catch {
+          throw new Error('เซิร์ฟเวอร์ตอบกลับไม่ถูกต้อง (HTTP ' + response.status + ')');
+        }
+
+        if (response.ok && result.status === 'success') {
           statusBox.textContent = result.message || 'บันทึกข้อมูลและแจ้งเตือนเรียบร้อยแล้ว';
           statusBox.className = 'status success';
           e.target.reset();

@@ -233,8 +233,11 @@
   <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
   
   <script>
-    // ใส่ URL Web App (/exec) ของโปรเจกต์ Call Service New Equipment ที่ Deploy เวอร์ชันล่าสุดแล้ว
-    const GAS_WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbxCUVlyFOdXM1jW5dr6i2Zxh7fUPMc0vqLarVhIsyYS7FMNvQ1dzaZLqP-B9QQILcHQ/exec';
+    const TARGET_SHEET_CONFIG = {
+      spreadsheetId: '19c9vJhO4qMdCP1O7rwWP_aUZyTqQrTwnzWWxtH7zDdE',
+      spreadsheetName: 'All QR Code Service',
+      sheetName: 'CM Record Warranty'
+    };
 
     // เติมค่าจาก URL Query Parameters อัตโนมัติ (ถ้ามีส่งมาทางลิงก์)
     const urlParams = new URLSearchParams(window.location.search);
@@ -249,60 +252,121 @@
     // ตั้งค่าให้ฟิลด์วันที่เป็นวันปัจจุบันโดยค่าเริ่มต้น
     document.getElementById('reportDate').valueAsDate = new Date();
 
-    function handleFormSubmit(event) {
+    function readImagePayload(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('ไม่สามารถอ่านไฟล์รูปภาพได้'));
+        reader.onload = function(e) {
+          const dataUrl = e.target.result;
+          // บีบอัดอัตโนมัติหากไฟล์ใหญ่เกิน 2MB เพื่อไม่ให้เกินขีดจำกัดของ Vercel Serverless
+          if (file.size <= 2 * 1024 * 1024) {
+            resolve({
+              name: file.name,
+              type: file.type || 'image/jpeg',
+              data: dataUrl.split(',')[1]
+            });
+            return;
+          }
+
+          const img = new Image();
+          img.onerror = () => resolve({
+            name: file.name,
+            type: file.type || 'image/jpeg',
+            data: dataUrl.split(',')[1]
+          });
+          img.onload = function() {
+            const maxDim = 1600;
+            let width = img.width;
+            let height = img.height;
+            if (width > maxDim || height > maxDim) {
+              if (width > height) {
+                height = Math.round((height * maxDim) / width);
+                width = maxDim;
+              } else {
+                width = Math.round((width * maxDim) / height);
+                height = maxDim;
+              }
+            }
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, width, height);
+            const compressed = canvas.toDataURL('image/jpeg', 0.8);
+            resolve({
+              name: file.name.replace(/\.[^.]+$/, '.jpg'),
+              type: 'image/jpeg',
+              data: compressed.split(',')[1]
+            });
+          };
+          img.src = dataUrl;
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    async function handleFormSubmit(event) {
       event.preventDefault();
-      
+
       // แสดงหน้า Loading
       document.getElementById('loadingOverlay').style.display = 'flex';
 
-      const fileInput = document.getElementById('imageFile');
-      const file = fileInput.files[0];
+      try {
+        const fileInput = document.getElementById('imageFile');
+        const file = fileInput.files[0];
 
-      const formData = {
-        hospital: document.getElementById('hospital').value,
-        contactName: document.getElementById('contactName').value,
-        contactPhone: document.getElementById('contactPhone').value,
-        equipment: document.getElementById('equipment').value,
-        serialNumber: document.getElementById('serialNumber').value,
-        ibdate: document.getElementById('ibdate').value,
-        expirydate: document.getElementById('expirydate').value,
-        problem: document.getElementById('problem').value,
-        reportDate: document.getElementById('reportDate').value,
-        engineer: document.getElementById('engineer').value,
-        imageFile: null
-      };
-
-      if (file) {
-        const reader = new FileReader();
-        reader.onload = function(e) {
-          const data = e.target.result.split(',')[1];
-          formData.imageFile = {
-            name: file.name,
-            type: file.type,
-            data: data
-          };
-          sendToVercelApi(formData);
+        const formData = {
+          hospital: document.getElementById('hospital').value.trim(),
+          contactName: document.getElementById('contactName').value.trim(),
+          contactPhone: document.getElementById('contactPhone').value.trim(),
+          equipment: document.getElementById('equipment').value.trim(),
+          serialNumber: document.getElementById('serialNumber').value.trim(),
+          ibdate: document.getElementById('ibdate').value.trim(),
+          expirydate: document.getElementById('expirydate').value.trim(),
+          problem: document.getElementById('problem').value.trim(),
+          reportDate: document.getElementById('reportDate').value,
+          engineer: document.getElementById('engineer').value.trim(),
+          spreadsheetId: TARGET_SHEET_CONFIG.spreadsheetId,
+          spreadsheetName: TARGET_SHEET_CONFIG.spreadsheetName,
+          sheetName: TARGET_SHEET_CONFIG.sheetName,
+          targetSheet: TARGET_SHEET_CONFIG.sheetName,
+          imageFile: file ? await readImagePayload(file) : null
         };
-        reader.readAsDataURL(file);
-      } else {
-        sendToVercelApi(formData);
+
+        await sendToVercelApi(formData);
+      } catch (err) {
+        document.getElementById('loadingOverlay').style.display = 'none';
+        Swal.fire({
+          icon: 'error',
+          title: 'เกิดข้อผิดพลาด',
+          text: err.message || 'ไม่สามารถอ่านข้อมูลได้ กรุณาลองใหม่อีกครั้ง',
+          confirmButtonColor: '#d33'
+        });
       }
     }
 
-    function sendToVercelApi(formData) {
-      fetch(GAS_WEB_APP_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify(formData)
-      })
-      .then(function(res) { return res.json(); })
-      .then(function(response) {
+    async function sendToVercelApi(formData) {
+      try {
+        const res = await fetch('/api/submit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(formData)
+        });
+
+        const rawText = await res.text();
+        let response;
+        try {
+          response = JSON.parse(rawText);
+        } catch {
+          throw new Error('เซิร์ฟเวอร์ตอบกลับไม่ถูกต้อง (HTTP ' + res.status + ')');
+        }
+
         document.getElementById('loadingOverlay').style.display = 'none';
-        if (response.status === 'success') {
+        if (res.ok && response.status === 'success') {
           Swal.fire({
             icon: 'success',
             title: 'สำเร็จ!',
-            text: response.message,
+            text: response.message || 'บันทึกข้อมูลลงแผ่นงาน CM Record Warranty เรียบร้อยแล้ว',
             confirmButtonColor: '#0d6efd'
           }).then(() => {
             document.getElementById('repairForm').reset();
@@ -312,20 +376,19 @@
           Swal.fire({
             icon: 'error',
             title: 'เกิดข้อผิดพลาด',
-            text: response.message,
+            text: response.message || 'ไม่สามารถบันทึกข้อมูลได้',
             confirmButtonColor: '#d33'
           });
         }
-      })
-      .catch(function() {
+      } catch (err) {
         document.getElementById('loadingOverlay').style.display = 'none';
         Swal.fire({
           icon: 'error',
           title: 'เชื่อมต่อล้มเหลว',
-          text: 'ไม่สามารถติดต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่อีกครั้ง',
+          text: err.message || 'ไม่สามารถติดต่อเซิร์ฟเวอร์ได้ กรุณาลองใหม่อีกครั้ง',
           confirmButtonColor: '#d33'
         });
-      });
+      }
     }
   </script>
 </body>

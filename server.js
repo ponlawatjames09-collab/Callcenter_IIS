@@ -1,6 +1,7 @@
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { SHEET_CONFIG, submitRepairRequest } from './lib/sheets.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -9,8 +10,31 @@ const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = '0.0.0.0';
 
+app.use(express.json({ limit: '10mb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 app.use(express.static(__dirname));
+
+app.get('/api/submit', (req, res) => {
+  res.status(200).json({
+    status: 'ok',
+    spreadsheetId: SHEET_CONFIG.spreadsheetId,
+    spreadsheetName: SHEET_CONFIG.spreadsheetName,
+    sheetName: SHEET_CONFIG.sheetName,
+  });
+});
+
+app.post('/api/submit', async (req, res) => {
+  try {
+    const result = await submitRepairRequest(req.body);
+    res.status(200).json(result);
+  } catch (err) {
+    const statusCode = err.statusCode || 500;
+    res.status(statusCode).json({
+      status: 'error',
+      message: err.message || 'ไม่สามารถบันทึกข้อมูลได้ กรุณาลองใหม่อีกครั้ง',
+    });
+  }
+});
 
 app.get('/', (req, res) => {
   res.sendFile(path.join(__dirname, 'index.html'));
