@@ -3,6 +3,12 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { DRIVE_CONFIG, SHEET_CONFIG, submitRepairRequest } from './lib/sheets.js';
 
+try {
+  process.loadEnvFile?.();
+} catch {
+  // .env เป็นทางเลือก (บน Vercel ใช้ Environment Variables โดยตรง)
+}
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
