@@ -246,7 +246,9 @@
     const TARGET_SHEET_CONFIG = {
       spreadsheetId: '19c9vJhO4qMdCP1O7rwWP_aUZyTqQrTwnzWWxtH7zDdE',
       spreadsheetName: 'All QR Code Service',
-      sheetName: 'CM Record Warranty'
+      sheetName: 'CM Record Warranty',
+      driveFolderId: '1D63gZYe2e5NYI1JkXLZcOq9b97LPyRVF',
+      driveFolderName: 'SmartService_Images'
     };
 
     const urlParams = new URLSearchParams(window.location.search);
@@ -308,6 +310,9 @@
           spreadsheetName: TARGET_SHEET_CONFIG.spreadsheetName,
           sheetName: TARGET_SHEET_CONFIG.sheetName,
           targetSheet: TARGET_SHEET_CONFIG.sheetName,
+          driveFolderId: TARGET_SHEET_CONFIG.driveFolderId,
+          driveFolderName: TARGET_SHEET_CONFIG.driveFolderName,
+          folderId: TARGET_SHEET_CONFIG.driveFolderId,
           imageFile: imageFileObj
         };
 

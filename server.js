@@ -1,7 +1,7 @@
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { SHEET_CONFIG, submitRepairRequest } from './lib/sheets.js';
+import { DRIVE_CONFIG, SHEET_CONFIG, submitRepairRequest } from './lib/sheets.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -20,6 +20,8 @@ app.get('/api/submit', (req, res) => {
     spreadsheetId: SHEET_CONFIG.spreadsheetId,
     spreadsheetName: SHEET_CONFIG.spreadsheetName,
     sheetName: SHEET_CONFIG.sheetName,
+    driveFolderId: DRIVE_CONFIG.folderId,
+    driveFolderName: DRIVE_CONFIG.folderName,
   });
 });
 

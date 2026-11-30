@@ -1,4 +1,4 @@
-import { SHEET_CONFIG, submitRepairRequest } from '../lib/sheets.js';
+import { DRIVE_CONFIG, SHEET_CONFIG, submitRepairRequest } from '../lib/sheets.js';
 
 export default async function handler(req, res) {
   if (req.method === 'GET') {
@@ -7,6 +7,8 @@ export default async function handler(req, res) {
       spreadsheetId: SHEET_CONFIG.spreadsheetId,
       spreadsheetName: SHEET_CONFIG.spreadsheetName,
       sheetName: SHEET_CONFIG.sheetName,
+      driveFolderId: DRIVE_CONFIG.folderId,
+      driveFolderName: DRIVE_CONFIG.folderName,
     });
   }
 

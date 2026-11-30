@@ -1,5 +1,7 @@
 const SPREADSHEET_ID = '19c9vJhO4qMdCP1O7rwWP_aUZyTqQrTwnzWWxtH7zDdE';
 const DEFAULT_SHEET_NAME = 'CM Record Warranty';
+const DRIVE_FOLDER_ID = '1D63gZYe2e5NYI1JkXLZcOq9b97LPyRVF';
+const DRIVE_FOLDER_NAME = 'SmartService_Images';
 
 function doGet() {
   return ContentService.createTextOutput(
@@ -8,6 +10,8 @@ function doGet() {
       spreadsheetId: SPREADSHEET_ID,
       spreadsheetName: 'All QR Code Service',
       sheetName: DEFAULT_SHEET_NAME,
+      driveFolderId: DRIVE_FOLDER_ID,
+      driveFolderName: DRIVE_FOLDER_NAME,
     })
   ).setMimeType(ContentService.MimeType.JSON);
 }
@@ -19,6 +23,7 @@ function doPost(e) {
 
     const spreadsheetId = data.spreadsheetId || SPREADSHEET_ID;
     const sheetName = data.sheetName || data.targetSheet || DEFAULT_SHEET_NAME;
+    const folderId = data.driveFolderId || data.folderId || DRIVE_FOLDER_ID;
 
     const ss = SpreadsheetApp.openById(spreadsheetId);
     let sheet = ss.getSheetByName(sheetName);
@@ -47,14 +52,25 @@ function doPost(e) {
     if (data.imageFile && data.imageFile.data) {
       try {
         const contentType = data.imageFile.type || 'image/jpeg';
-        const fileName = data.imageFile.name || 'repair-image.jpg';
+        const rawName = data.imageFile.name || 'repair-image.jpg';
+        const safeSerial = String(data.serialNumber || 'repair')
+          .trim()
+          .replace(/[^a-zA-Z0-9_-]/g, '_');
+        const timestamp = Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyyMMdd_HHmmss');
+        const fileName = safeSerial + '_' + timestamp + '_' + rawName;
+
         const blob = Utilities.newBlob(
           Utilities.base64Decode(data.imageFile.data),
           contentType,
           fileName
         );
-        const file = DriveApp.createFile(blob);
-        file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+        const folder = DriveApp.getFolderById(folderId);
+        const file = folder.createFile(blob);
+        try {
+          file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+        } catch (shareErr) {
+          // กรณี Shared Drive หรือ Domain จำกัดการแชร์สาธารณะ
+        }
         imageUrl = file.getUrl();
       } catch (driveErr) {
         imageUrl = 'อัปโหลดรูปไม่สำเร็จ: ' + driveErr.message;
@@ -80,6 +96,7 @@ function doPost(e) {
       JSON.stringify({
         status: 'success',
         message: 'บันทึกข้อมูลแจ้งซ่อมลงแผ่นงาน ' + sheetName + ' เรียบร้อยแล้ว',
+        imageUrl: imageUrl,
       })
     ).setMimeType(ContentService.MimeType.JSON);
   } catch (err) {
