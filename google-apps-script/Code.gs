@@ -33,6 +33,110 @@ function authorizePermissions() {
   );
 }
 
+function uploadViaDriveRestApi_(bytes, contentType, fileName, folderId) {
+  const token = ScriptApp.getOAuthToken();
+  const boundary = 'SmartServiceBoundary' + Utilities.getUuid().replace(/-/g, '');
+  const metadata = JSON.stringify({
+    name: fileName,
+    parents: [folderId],
+    mimeType: contentType,
+  });
+
+  const head = Utilities.newBlob(
+    '--' +
+      boundary +
+      '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' +
+      metadata +
+      '\r\n--' +
+      boundary +
+      '\r\nContent-Type: ' +
+      contentType +
+      '\r\n\r\n'
+  ).getBytes();
+  const tail = Utilities.newBlob('\r\n--' + boundary + '--').getBytes();
+  const payloadBytes = head.concat(bytes).concat(tail);
+
+  const uploadRes = UrlFetchApp.fetch(
+    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,webViewLink',
+    {
+      method: 'post',
+      contentType: 'multipart/related; boundary=' + boundary,
+      headers: { Authorization: 'Bearer ' + token },
+      payload: payloadBytes,
+      muteHttpExceptions: true,
+    }
+  );
+
+  const code = uploadRes.getResponseCode();
+  const body = JSON.parse(uploadRes.getContentText() || '{}');
+  if (code < 200 || code >= 300 || !body.id) {
+    throw new Error(
+      (body.error && body.error.message) || 'Drive REST API HTTP ' + code
+    );
+  }
+
+  try {
+    UrlFetchApp.fetch(
+      'https://www.googleapis.com/drive/v3/files/' +
+        encodeURIComponent(body.id) +
+        '/permissions?supportsAllDrives=true',
+      {
+        method: 'post',
+        contentType: 'application/json',
+        headers: { Authorization: 'Bearer ' + token },
+        payload: JSON.stringify({ role: 'reader', type: 'anyone' }),
+        muteHttpExceptions: true,
+      }
+    );
+  } catch (e) {
+    // ปล่อยผ่านหาก Shared Drive จำกัดการแชร์สาธารณะ
+  }
+
+  return body.webViewLink || 'https://drive.google.com/file/d/' + body.id + '/view';
+}
+
+function uploadImageToDriveFolder_(imageFile, serialNumber, folderId) {
+  const cleanBase64 = String(imageFile.data || '')
+    .replace(/^data:[^;]+;base64,/, '')
+    .replace(/\s+/g, '');
+  if (!cleanBase64) {
+    return '';
+  }
+
+  const contentType = imageFile.type || 'image/jpeg';
+  const rawName = imageFile.name || 'repair-image.jpg';
+  const safeSerial = String(serialNumber || 'repair')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '_');
+  const timestamp = Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyyMMdd_HHmmss');
+  const fileName = safeSerial + '_' + timestamp + '_' + rawName;
+  const bytes = Utilities.base64Decode(cleanBase64);
+
+  try {
+    const blob = Utilities.newBlob(bytes, contentType, fileName);
+    const folder = DriveApp.getFolderById(folderId);
+    const file = folder.createFile(blob);
+    try {
+      file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    } catch (shareErr) {
+      // กรณี Shared Drive หรือ Domain จำกัดการแชร์สาธารณะ
+    }
+    return file.getUrl();
+  } catch (driveAppErr) {
+    // Fallback ด้วย Drive REST API v3 เผื่อกรณี DriveApp ถูกจำกัดสิทธิ์แต่มี OAuth token
+    try {
+      return uploadViaDriveRestApi_(bytes, contentType, fileName, folderId);
+    } catch (restErr) {
+      throw new Error(
+        driveAppErr.message +
+          ' | REST fallback: ' +
+          restErr.message +
+          ' | กรุณาตรวจสอบว่า Deploy Web App ตั้งค่า "Execute as: Me" (บัญชีเดียวกับเจ้าของโฟลเดอร์ Drive), "Who has access: Anyone" และคัดลอก appsscript.json ไปใส่ในโปรเจกต์แล้ว'
+      );
+    }
+  }
+}
+
 function buildRepairNotificationMessage(obj, imageUrl) {
   return (
     '📢 แจ้งซ่อมใหม่ (Smart Service)\n' +
@@ -100,14 +204,36 @@ function sendTelegramNotification(messageText, config) {
 }
 
 function doGet() {
+  let spreadsheetOk = false;
+  let driveOk = false;
+  let driveError = '';
+
+  try {
+    SpreadsheetApp.openById(SPREADSHEET_ID).getName();
+    spreadsheetOk = true;
+  } catch (e) {
+    driveError = 'Sheet: ' + e.message;
+  }
+
+  try {
+    DriveApp.getFolderById(DRIVE_FOLDER_ID).getName();
+    driveOk = true;
+  } catch (e) {
+    driveError = (driveError ? driveError + ' | ' : '') + 'Drive: ' + e.message;
+  }
+
   return ContentService.createTextOutput(
     JSON.stringify({
       status: 'ok',
+      version: 'v3-drive-rest-fallback',
       spreadsheetId: SPREADSHEET_ID,
       spreadsheetName: 'All QR Code Service',
       sheetName: DEFAULT_SHEET_NAME,
       driveFolderId: DRIVE_FOLDER_ID,
       driveFolderName: DRIVE_FOLDER_NAME,
+      spreadsheetOk: spreadsheetOk,
+      driveOk: driveOk,
+      driveError: driveError,
     })
   ).setMimeType(ContentService.MimeType.JSON);
 }
@@ -146,33 +272,7 @@ function doPost(e) {
 
     let imageUrl = '';
     if (data.imageFile && data.imageFile.data) {
-      const cleanBase64 = String(data.imageFile.data)
-        .replace(/^data:[^;]+;base64,/, '')
-        .replace(/\s+/g, '');
-
-      if (cleanBase64) {
-        const contentType = data.imageFile.type || 'image/jpeg';
-        const rawName = data.imageFile.name || 'repair-image.jpg';
-        const safeSerial = String(data.serialNumber || 'repair')
-          .trim()
-          .replace(/[^a-zA-Z0-9_-]/g, '_');
-        const timestamp = Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyyMMdd_HHmmss');
-        const fileName = safeSerial + '_' + timestamp + '_' + rawName;
-
-        const blob = Utilities.newBlob(
-          Utilities.base64Decode(cleanBase64),
-          contentType,
-          fileName
-        );
-        const folder = DriveApp.getFolderById(folderId);
-        const file = folder.createFile(blob);
-        try {
-          file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
-        } catch (shareErr) {
-          // กรณี Shared Drive หรือ Domain จำกัดการแชร์สาธารณะ
-        }
-        imageUrl = file.getUrl();
-      }
+      imageUrl = uploadImageToDriveFolder_(data.imageFile, data.serialNumber, folderId);
     }
 
     sheet.appendRow([
